@@ -12,12 +12,21 @@ public sealed class KeyRemapper : IDisposable
     readonly WindowsInputSystem _system;
     readonly RemapEngine _engine;
     readonly LowLevelHooks _hooks;
+    bool _profilesEnabled;
+    volatile string? _activeKeyboard;
+
+    internal string? ActiveKeyboard => _activeKeyboard;
+    internal event Action<string?, bool>? KeyboardActivity;
+    internal event Action? RegistrationFailed;
 
     public KeyRemapper()
     {
         _hooks = new LowLevelHooks(OnKey, OnMouse);
         _system = new WindowsInputSystem(_hooks.Defer);
         _engine = new RemapEngine(_system);
+        _hooks.RawKey += OnRawKey;
+        _hooks.DevicesChanged += ResetKeyState;
+        _hooks.RegistrationFailed += () => RegistrationFailed?.Invoke();
     }
 
     public void Start() => _hooks.Start();
@@ -26,6 +35,20 @@ public sealed class KeyRemapper : IDisposable
     {
         _engine.Update(config);
         _system.ClearProcessNames();
+        if (_profilesEnabled == config.KeyboardProfilesEnabled) return;
+        _profilesEnabled = config.KeyboardProfilesEnabled;
+        _hooks.EnableRawInput(_profilesEnabled);
+        _activeKeyboard = null;
+    }
+
+    void OnRawKey(string device, int vk, bool up)
+    {
+        _engine.OnRawKey(device, vk, up);
+        if (up) return;
+        bool space = vk == (int)Keys.Space;
+        if (!space && device == _activeKeyboard) return;
+        _activeKeyboard = device;
+        KeyboardActivity?.Invoke(device, space);
     }
 
     /// <inheritdoc cref="RemapEngine.SetCapture"/>
@@ -34,6 +57,8 @@ public sealed class KeyRemapper : IDisposable
     /// <inheritdoc cref="RemapEngine.ResetKeyState"/>
     public void ResetKeyState()
     {
+        _activeKeyboard = null;
+        KeyboardActivity?.Invoke(null, false);
         _engine.ResetKeyState();
         _system.ClearProcessNames();
     }

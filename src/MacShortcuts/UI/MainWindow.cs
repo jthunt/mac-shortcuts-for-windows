@@ -9,8 +9,8 @@ using static MacShortcuts.Interop.User32;
 namespace MacShortcuts.UI;
 
 /// <summary>
-/// The settings window: an icon rail on the left switches between the Shortcuts, Excluded apps and
-/// Settings pages. Closing it only hides it; the app keeps running in the tray.
+/// The settings window: an icon rail on the left switches between pages. Closing it only hides it;
+/// the app keeps running in the tray.
 /// </summary>
 /// <remarks>
 /// The controls are native (so keyboard navigation and screen readers work as usual) but draw
@@ -27,7 +27,7 @@ internal sealed unsafe partial class MainWindow : Window
     const int WM_REDRAW_CHECKBOXES = WM_APP + 2;
     const int WM_CUSTOM_KEY = WM_APP + 3;
 
-    internal enum Page { Shortcuts, Custom, Excluded, Settings }
+    internal enum Page { Shortcuts, Custom, Excluded, Keyboards, Settings }
 
     /// <summary>How a button draws itself.</summary>
     enum ButtonKind { Normal, Primary, Link, CheckBox, Toggle, Nav, Capture }
@@ -49,7 +49,7 @@ internal sealed unsafe partial class MainWindow : Window
     Page _page;
 
     readonly Dictionary<IntPtr, ButtonStyle> _buttons = [];
-    readonly List<IntPtr>[] _pageControls = [[], [], [], []];
+    readonly List<IntPtr>[] _pageControls = [[], [], [], [], []];
     readonly List<Action<IntPtr>> _art = [];
 
     readonly IntPtr[] _nav;
@@ -83,6 +83,7 @@ internal sealed unsafe partial class MainWindow : Window
             Button("Shortcuts", ButtonKind.Nav, Backdrop.Rail),
             Button("Custom", ButtonKind.Nav, Backdrop.Rail),
             Button("Excluded", ButtonKind.Nav, Backdrop.Rail),
+            Button("Keyboards", ButtonKind.Nav, Backdrop.Rail),
             Button("Settings", ButtonKind.Nav, Backdrop.Rail),
         ];
         _masterToggle = Button("Remapping", ButtonKind.Toggle, Backdrop.Rail);
@@ -90,6 +91,7 @@ internal sealed unsafe partial class MainWindow : Window
         CreateShortcutsPage();
         CreateCustomPage();
         CreateExcludedPage();
+        CreateKeyboardsPage();
         CreateSettingsPage();
 
         // Themes first: setting a list's theme rebuilds its checkbox images, which ApplyFonts redraws.
@@ -142,6 +144,7 @@ internal sealed unsafe partial class MainWindow : Window
         switch (msg)
         {
             case WM_CLOSE:
+                StopIdentifyingKeyboard();
                 StopRecording();
                 ShowWindow(Handle, SW_HIDE);
                 HiddenToTray?.Invoke(this, EventArgs.Empty);
@@ -155,6 +158,7 @@ internal sealed unsafe partial class MainWindow : Window
 
             case WM_ACTIVATE when LoWord(wParam) == 0:
                 // Deactivated: keys pressed in other windows are not ours to record.
+                StopIdentifyingKeyboard();
                 StopRecording();
                 break;
 
@@ -255,7 +259,8 @@ internal sealed unsafe partial class MainWindow : Window
         }
         if (_loading) return;
 
-        if (OnShortcutsCommand(control, code) || OnCustomCommand(control, code) || OnExcludedCommand(control, code) || OnSettingsCommand(control, code)) return;
+        if (OnShortcutsCommand(control, code) || OnCustomCommand(control, code) || OnExcludedCommand(control, code)
+            || OnKeyboardsCommand(control, code) || OnSettingsCommand(control, code)) return;
         if (code != BN_CLICKED) return;
 
         int nav = Array.IndexOf(_nav, control);
@@ -275,6 +280,7 @@ internal sealed unsafe partial class MainWindow : Window
 
     void ShowPage(Page page)
     {
+        StopIdentifyingKeyboard();
         StopRecording();
         _page = page;
         for (int i = 0; i < _pageControls.Length; i++)
@@ -391,8 +397,16 @@ internal sealed unsafe partial class MainWindow : Window
                 break;
 
             case ButtonKind.Nav:
-                bool selected = Array.IndexOf(_nav, hwnd) == (int)_page;
-                var icon = Array.IndexOf(_nav, hwnd) switch { 0 => Icon.Keyboard, 1 => Icon.Plus, 2 => Icon.Block, _ => Icon.Wrench };
+                var navPage = (Page)Array.IndexOf(_nav, hwnd);
+                bool selected = navPage == _page;
+                var icon = navPage switch
+                {
+                    Page.Shortcuts => Icon.Keyboard,
+                    Page.Custom => Icon.Plus,
+                    Page.Excluded => Icon.Block,
+                    Page.Keyboards => Icon.Keyboards,
+                    _ => Icon.Wrench,
+                };
                 uint color = selected ? _palette.RailSelectedText : _palette.MutedText;
                 int iconSize = Scale(20);
                 Canvas.Render(hdc, rc, backdrop, c =>
@@ -446,6 +460,7 @@ internal sealed unsafe partial class MainWindow : Window
             case Page.Shortcuts: LayoutShortcutsPage(client); break;
             case Page.Custom: LayoutCustomPage(client); break;
             case Page.Excluded: LayoutExcludedPage(client); break;
+            case Page.Keyboards: LayoutKeyboardsPage(client); break;
             case Page.Settings: LayoutSettingsPage(client); break;
         }
         InvalidateRect(Handle, IntPtr.Zero, false);
@@ -505,7 +520,7 @@ internal sealed unsafe partial class MainWindow : Window
 
     void ApplyFonts()
     {
-        foreach (var hwnd in (ReadOnlySpan<IntPtr>)[_filter, _addEdit, _theme])
+        foreach (var hwnd in (ReadOnlySpan<IntPtr>)[_filter, _addEdit, _theme, _keyboardName, _keyboardSelection, _keyboardMode])
             SendMessage(hwnd, WM_SETFONT, _fonts.Body, 1);
         _shortcutList.CheckBoxPadding = Scale(10);
         _shortcutList.CheckBoxGap = Scale(8);
@@ -528,7 +543,11 @@ internal sealed unsafe partial class MainWindow : Window
             UxTheme.AllowDarkModeForWindow(hwnd, _palette.IsDark);
             UxTheme.SetWindowTheme(hwnd, lists, null);
         }
-        if (_palette.IsDark) UxTheme.SetWindowTheme(_theme, "DarkMode_CFD", null);
+        if (_palette.IsDark)
+        {
+            foreach (var hwnd in (ReadOnlySpan<IntPtr>)[_theme, _keyboardSelection, _keyboardMode])
+                UxTheme.SetWindowTheme(hwnd, "DarkMode_CFD", null);
+        }
     }
 
     void LoadFromSettings()
@@ -559,6 +578,7 @@ internal sealed unsafe partial class MainWindow : Window
         InvalidateRect(_masterToggle, IntPtr.Zero, false);
         SyncSettingsPage();
         SyncShortcutList();
+        SyncKeyboardProfiles();
         _loading = false;
         Layout();
     }

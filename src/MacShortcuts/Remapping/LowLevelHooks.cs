@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using static MacShortcuts.Interop.ComCtl32;
 using static MacShortcuts.Interop.Kernel32;
 using static MacShortcuts.Interop.User32;
 
@@ -32,6 +33,12 @@ internal sealed unsafe class LowLevelHooks : IDisposable
     readonly ConcurrentQueue<Action> _deferred = new();
     Thread? _thread;
     uint _threadId;
+    IntPtr _inputWindow;
+    RawKeyboardInput? _raw;
+
+    public event Action<string, int, bool>? RawKey;
+    public event Action? DevicesChanged;
+    public event Action? RegistrationFailed;
 
     public LowLevelHooks(KeyHandler onKey, MouseHandler onMouse)
     {
@@ -56,10 +63,12 @@ internal sealed unsafe class LowLevelHooks : IDisposable
             while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
                 if (msg.message == WM_RUN_DEFERRED) RunDeferred();
+                else DispatchMessage(msg);
             }
 
             UnhookWindowsHookEx(kb);
             UnhookWindowsHookEx(mouse);
+            StopRawInput();
         })
         {
             IsBackground = true,
@@ -68,6 +77,51 @@ internal sealed unsafe class LowLevelHooks : IDisposable
         };
         _thread.Start();
         ready.Wait();
+    }
+
+    // Keep WM_INPUT on the hook thread, independent of UI rendering and modal dialogs.
+    public void EnableRawInput(bool enabled) => Defer(() =>
+    {
+        if (!enabled)
+        {
+            StopRawInput();
+            return;
+        }
+        if (_raw != null) return;
+        const int MessageOnly = -3; // HWND_MESSAGE
+        _inputWindow = CreateWindowEx(0, "STATIC", null, 0, 0, 0, 0, 0, MessageOnly, 0, 0, 0);
+        _raw = new RawKeyboardInput();
+        _raw.Key += (device, key, up) => RawKey?.Invoke(device, key, up);
+        if (_inputWindow != 0 && SetWindowSubclass(_inputWindow, &RawProc, 1, 0) && _raw.Start(_inputWindow)) return;
+        StopRawInput();
+        RegistrationFailed?.Invoke();
+    });
+
+    void StopRawInput()
+    {
+        _raw?.Dispose();
+        _raw = null;
+        if (_inputWindow != 0) DestroyWindow(_inputWindow);
+        _inputWindow = 0;
+    }
+
+    [UnmanagedCallersOnly]
+    static IntPtr RawProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, nuint id, nuint data)
+    {
+        try
+        {
+            if (Current is { _raw: { } raw } hooks)
+            {
+                if (message == WM_INPUT) raw.OnInput(lParam);
+                if (message == WM_INPUT_DEVICE_CHANGE)
+                {
+                    raw.OnDeviceChange();
+                    hooks.DevicesChanged?.Invoke();
+                }
+            }
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+        return DefSubclassProc(hwnd, message, wParam, lParam);
     }
 
     /// <summary>Runs <paramref name="action"/> on the hook thread once the current callback has returned.</summary>

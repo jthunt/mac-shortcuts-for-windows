@@ -31,13 +31,25 @@ Prior to this app, I was using AutoHotkey to set this up. But it had some downsi
 ## Usage
 
 - Left-click the tray icon to open the window; right-click for **Settings**, **Enabled**, **Restart as administrator** and **Exit**.
-- The window's rail switches between four pages, with an on/off switch for all remapping at the bottom:
+- The window's rail switches between five pages, with an on/off switch for all remapping at the bottom:
   - **Shortcuts**: every shortcut by category, with a filter box. Tick or untick each one.
   - **Custom**: record your own shortcuts. Click the first box and press the combination to remap (any mix of Alt, Ctrl and Win, optionally with Shift, plus a key), then the second box and press the keys to send instead, and click **Add**. Custom shortcuts take priority over built-in ones with the same keys.
   - **Excluded apps**: apps where nothing is remapped (e.g. `mstsc.exe`). Type a process name, pick a running app or browse for an `.exe`.
+  - **Keyboards** lets you assign different Command keys to each keyboard.
   - **Settings**: Start with Windows (launches minimized at sign-in), which Alt and Win keys act as ⌘ Cmd, the theme (System follows Windows' light/dark app mode, including live changes) and restarting as administrator.
 - Closing the window keeps the app running in the tray.
 - Settings are stored in `%APPDATA%\MacShortcuts\settings.json`.
+
+## Keyboard profiles
+
+1. Open **Keyboards** and enable **Switch profiles automatically**.
+2. Click **Identify keyboard**, then press Space on the keyboard you want to configure.
+3. Give it a name and select **Windows** to use both Alt keys as Command, **Mac** to use both Windows keys, **Custom** to choose individual keys, or **Disabled** to bypass remapping.
+4. Click **Save profile** and repeat for your other keyboard.
+
+The modifier key determines which profile applies, including for clicks and scrolling. All keyboards share shortcuts and excluded apps. Turning automatic switching off restores the keys in **Settings** and keeps your profiles.
+
+Windows Raw Input supplies a device ID separately from the keyboard hook. Unknown keyboards and shortcuts whose device information arrives too late use **Settings**. Changing USB ports or switching between wired and Bluetooth connections can give a keyboard a new ID. Identify it again if needed. Profiles store the Windows device ID and your choices locally, with no typing history.
 
 ## Notes
 

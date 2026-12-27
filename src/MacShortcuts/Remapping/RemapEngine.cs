@@ -40,6 +40,30 @@ internal sealed class RemapEngine(IInputSystem system)
     bool _lWinLogical, _rWinLogical; // what Windows currently thinks of the Win/⌘ key
     bool _winTabAltDown;             // synthetic Left Alt holding a ⌘+Tab switcher open
     readonly HashSet<int> _swallowedKeyUps = [];
+    readonly string?[] _modifierDevices = new string?[256];
+
+    // The hook sees modifier-down first and lets it through. Its WM_INPUT then
+    // identifies the keyboard before the next key or click in a normal chord.
+    // Never change the owner because of ordinary typing on another keyboard.
+    public void OnRawKey(string device, int vk, bool up)
+    {
+        if (vk is VK_LMENU or VK_RMENU or VK_LWIN or VK_RWIN or VK_LCONTROL or VK_RCONTROL)
+            _modifierDevices[vk] = up ? null : device;
+    }
+
+    RemapConfig CurrentConfig()
+    {
+        var config = _config;
+        if (!config.KeyboardProfilesEnabled) return config;
+        // Prefer the command modifier over Ctrl in multi-modifier chords.
+        string? owner = _lAlt ? _modifierDevices[VK_LMENU] :
+            _rAlt ? _modifierDevices[VK_RMENU] :
+            _lWin ? _modifierDevices[VK_LWIN] :
+            _rWin ? _modifierDevices[VK_RWIN] :
+            _lCtrl ? _modifierDevices[VK_LCONTROL] :
+            _rCtrl ? _modifierDevices[VK_RCONTROL] : null;
+        return config.ForKeyboard(owner);
+    }
 
     public void Update(RemapConfig config)
     {
@@ -74,6 +98,7 @@ internal sealed class RemapEngine(IInputSystem system)
     public bool OnKey(KeyEvent k)
     {
         if (_resetRequested) ResetState();
+        if (k.Up && (uint)k.Vk < _modifierDevices.Length) _modifierDevices[k.Vk] = null;
 
         switch (k.Vk)
         {
@@ -98,7 +123,7 @@ internal sealed class RemapEngine(IInputSystem system)
             return true;
         }
 
-        var cfg = _config;
+        var cfg = CurrentConfig();
         // Keys injected by other tools (e.g. PowerToys turning Win+1 into Win+Shift+Left) can be left alone,
         // so their output isn't remapped a second time.
         bool remappable = !(cfg.IgnoreInjectedKeys && k.Injected);
@@ -130,10 +155,11 @@ internal sealed class RemapEngine(IInputSystem system)
     /// <returns>true to swallow the mouse event.</returns>
     public bool OnLeftButton(bool down, POINT point)
     {
+        if (_resetRequested) ResetState();
         if (down)
         {
             ReconcileModifiers();
-            var cfg = _config;
+            var cfg = CurrentConfig();
             if (!cfg.Enabled || !cfg.CtrlClick || (!AltAsCmd(cfg) && !WinAsCmd(cfg)) || Ctrl || WinAsWin(cfg) || _altTabActive
                 || IsExcluded(cfg, () => system.GetProcessNameAt(point)))
                 return false;
@@ -160,8 +186,9 @@ internal sealed class RemapEngine(IInputSystem system)
     /// <returns>true to swallow the wheel event.</returns>
     public bool OnWheel(int delta, POINT point)
     {
+        if (_resetRequested) ResetState();
         ReconcileModifiers();
-        var cfg = _config;
+        var cfg = CurrentConfig();
         if (!cfg.Enabled || !cfg.CtrlScroll || (!AltAsCmd(cfg) && !WinAsCmd(cfg)) || Ctrl || WinAsWin(cfg) || _altTabActive
             || IsExcluded(cfg, () => system.GetProcessNameAt(point)))
             return false;
@@ -279,7 +306,7 @@ internal sealed class RemapEngine(IInputSystem system)
     void Capture(KeyEvent k, Action<Chord> onCaptured)
     {
         Mods mods = (Shift ? Mods.Shift : 0) | (Ctrl ? Mods.Ctrl : 0) | (_lAlt || _rAlt ? Mods.Alt : 0);
-        var cfg = _config;
+        var cfg = CurrentConfig();
         if (_captureTrigger && WinAsCmd(cfg)) mods |= Mods.Alt;
         if (_captureTrigger ? WinAsWin(cfg) : Win) mods |= Mods.Win;
 
@@ -418,6 +445,7 @@ internal sealed class RemapEngine(IInputSystem system)
     void ResetState()
     {
         _resetRequested = false;
+        Array.Clear(_modifierDevices);
         _lAlt = _rAlt = _lAltLogical = _rAltLogical = false;
         _lWinLogical = _rWinLogical = false;
         ReleaseWinTabAlt();

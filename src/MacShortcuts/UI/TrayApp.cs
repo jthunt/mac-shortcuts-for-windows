@@ -17,6 +17,8 @@ internal sealed unsafe class TrayApp : Window, IDisposable
 {
     const int WM_TRAY = WM_APP + 1;
     const int WM_SHOW_SETTINGS = WM_APP + 2;
+    const int WM_KEYBOARD_ACTIVITY = WM_APP + 3;
+    const int WM_RAW_INPUT_FAILED = WM_APP + 4;
     const int WM_QUERYENDSESSION = 0x0011;
     const int WM_ENDSESSION = 0x0016;
     const int MenuSettings = 1, MenuEnabled = 2, MenuRestartAsAdmin = 3, MenuExit = 4;
@@ -30,6 +32,7 @@ internal sealed unsafe class TrayApp : Window, IDisposable
     bool _trayHintShown;
     bool _dark;
     bool _exited;
+    readonly System.Collections.Concurrent.ConcurrentQueue<(string? Device, bool Space)> _activity = new();
 
     public TrayApp(bool startMinimized)
     {
@@ -42,6 +45,12 @@ internal sealed unsafe class TrayApp : Window, IDisposable
         _tray = new TrayIcon(Handle, WM_TRAY);
         UpdateTrayState();
 
+        _remapper.KeyboardActivity += (device, space) =>
+        {
+            _activity.Enqueue((device, space));
+            PostMessage(Handle, WM_KEYBOARD_ACTIVITY, 0, 0);
+        };
+        _remapper.RegistrationFailed += () => PostMessage(Handle, WM_RAW_INPUT_FAILED, 0, 0);
         _remapper.Start();
         _remapper.Update(_settings.ToConfig());
         _settings.Changed += OnSettingsChanged;
@@ -79,6 +88,17 @@ internal sealed unsafe class TrayApp : Window, IDisposable
     {
         switch (msg)
         {
+            case WM_KEYBOARD_ACTIVITY:
+                if (_activity.TryDequeue(out var key) && _settings.KeyboardProfilesEnabled)
+                    _window?.OnKeyboardActivity(key.Device, key.Space);
+                return 0;
+
+            case WM_RAW_INPUT_FAILED:
+                _settings.SetKeyboardProfilesEnabled(false);
+                _tray.ShowBalloon("Keyboard detection unavailable",
+                    "Windows couldn't start keyboard detection. Using the modifier keys in Settings.", warning: true);
+                return 0;
+
             case WM_TRAY:
                 switch (LoWord(lParam))
                 {
@@ -195,6 +215,7 @@ internal sealed unsafe class TrayApp : Window, IDisposable
     MainWindow CreateWindow(WINDOWPLACEMENT? placement, MainWindow.Page page = MainWindow.Page.Shortcuts)
     {
         var window = new MainWindow(_settings, _remapper.SetCapture, _dark, placement, page);
+        window.OnKeyboardActivity(_remapper.ActiveKeyboard, false);
         window.HiddenToTray += (_, _) => ShowTrayHint();
         window.RestartAsAdminRequested += (_, _) => RestartAsAdmin();
         return window;

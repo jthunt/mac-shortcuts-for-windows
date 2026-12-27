@@ -493,6 +493,125 @@ public class RemapEngineTests
         Assert.True(Press((int)Keys.Delete));
     }
 
+    static AppSettings KeyboardSettings() => new()
+    {
+        KeyboardProfilesEnabled = true,
+        KeyboardProfiles =
+        [
+            new("laptop", "Laptop", true, true, false, false),
+            new("mac", "Keychron", false, false, true, true),
+            new("off", "Other", true, true, true, true, Disabled: true)
+        ]
+    };
+
+    void HoldFrom(string device, int modifier)
+    {
+        Assert.False(Press(modifier));
+        _engine.OnRawKey(device, modifier, up: false);
+    }
+
+    [Fact]
+    public void FirstChordAfterSwitch_UsesTheNewModifierWithoutPriorTyping()
+    {
+        Configure(KeyboardSettings());
+        foreach (var (device, modifier) in new[] { ("laptop", VK_LMENU), ("mac", VK_LWIN), ("laptop", VK_RMENU) })
+        {
+            HoldFrom(device, modifier);
+            Assert.True(Press(C));
+            Assert.Contains(KeyDown(VK_LCONTROL), _system.Sent);
+            Assert.Contains(KeyDown(C), _system.Sent);
+            Assert.True(Release(C));
+            Assert.True(Release(modifier));
+            _system.Sent.Clear();
+        }
+    }
+
+    [Theory]
+    [InlineData("mac", VK_LMENU)]
+    [InlineData("laptop", VK_LWIN)]
+    [InlineData("off", VK_LMENU)]
+    [InlineData("off", VK_LWIN)]
+    public void OrdinaryOrDisabledModifier_PassesThrough(string device, int modifier)
+    {
+        Configure(KeyboardSettings());
+        HoldFrom(device, modifier);
+        Assert.False(Press(C));
+        Assert.False(Release(C));
+        Assert.False(Release(modifier));
+        AssertSent([]);
+    }
+
+    [Fact]
+    public void MouseAndRepeatedShortcuts_UseHeldModifierDespiteOtherKeyboardActivity()
+    {
+        Configure(KeyboardSettings());
+        HoldFrom("mac", VK_RWIN);
+        _engine.OnRawKey("laptop", A, up: false);
+        Assert.True(_engine.OnWheel(120, default));
+        Assert.True(_engine.OnLeftButton(true, default));
+        Assert.True(_engine.OnLeftButton(false, default));
+        Assert.True(Press(C));
+        Assert.True(Release(C));
+        Assert.True(Release(VK_RWIN));
+    }
+
+    [Fact]
+    public void Profiles_KeepAppExclusionsAndResetOnSessionChange()
+    {
+        var settings = KeyboardSettings();
+        settings.ExcludedApps.Add("notepad.exe");
+        Configure(settings);
+        HoldFrom("mac", VK_LWIN);
+        Assert.False(Press(C));
+        Release(C);
+        _system.ForegroundProcess = "editor";
+        _engine.ResetKeyState();
+        _system.HeldKeys.Clear();
+        Assert.False(Press(VK_LWIN));
+        Assert.False(Press(C));
+        AssertSent([]);
+    }
+
+    [Fact]
+    public void MacProfile_WinTabReleasesSyntheticAltWhenWinIsReleased()
+    {
+        Configure(KeyboardSettings());
+        HoldFrom("mac", VK_LWIN);
+        Assert.True(Press(Tab));
+        Assert.Contains(KeyDown(VK_LMENU), _system.Sent);
+        Assert.True(Release(Tab));
+        Assert.True(Release(VK_LWIN));
+        Assert.Equal(KeyUp(VK_LMENU), _system.Sent.Last());
+        HoldFrom("laptop", VK_LMENU);
+        Assert.False(Press(Tab));
+    }
+
+    [Fact]
+    public void UnidentifiedModifier_DoesNotInheritPreviousDevice()
+    {
+        Configure(KeyboardSettings());
+        HoldFrom("mac", VK_LWIN);
+        Assert.True(Press(C));
+        Release(C);
+        Release(VK_LWIN);
+        Assert.False(Press(VK_LWIN));
+        Assert.False(Press(C));
+    }
+
+    [Fact]
+    public void DisabledDevice_BypassesSharedCtrlShortcut()
+    {
+        var settings = KeyboardSettings();
+        settings.Shortcuts["nav.emacsLineEnds"] = true;
+        Configure(settings);
+        HoldFrom("off", VK_LCONTROL);
+        Assert.False(Press(A));
+        Release(A);
+        Release(VK_LCONTROL);
+        HoldFrom("mac", VK_LCONTROL);
+        Assert.True(Press(A));
+    }
+
     void Enable(string id, bool ignoreInjected = false)
     {
         var settings = new AppSettings { IgnoreInjectedKeys = ignoreInjected };

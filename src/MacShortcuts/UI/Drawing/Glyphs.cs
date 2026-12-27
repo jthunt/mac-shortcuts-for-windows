@@ -1,6 +1,6 @@
 namespace MacShortcuts.UI.Drawing;
 
-internal enum Icon { Keyboard, Plus, Block, Wrench, Folder, Search }
+internal enum Icon { Keyboard, Keyboards, Plus, Block, Wrench, Folder, Search }
 
 /// <summary>The window's icons and control glyphs, drawn as strokes on a <see cref="Canvas"/>.</summary>
 internal static class Glyphs
@@ -14,6 +14,14 @@ internal static class Glyphs
 
         switch (icon)
         {
+            case Icon.Keyboards:
+                c.Lines(w, color, P(4, 2), P(14.5f, 2), P(14.5f, 9));
+                c.StrokeRoundRect(x + 1.5f * s, y + 5 * s, 10 * s, 8.5f * s, 1.5f * s, w, color);
+                c.Lines(w, color, P(4, 8), P(5, 8));
+                c.Lines(w, color, P(8, 8), P(9, 8));
+                c.Lines(w, color, P(4, 11), P(9, 11));
+                break;
+
             case Icon.Keyboard:
                 c.StrokeRoundRect(x + 1.5f * s, y + 4 * s, 13 * s, 8.5f * s, 1.5f * s, w, color);
                 c.Lines(w, color, P(4, 7), P(5, 7));

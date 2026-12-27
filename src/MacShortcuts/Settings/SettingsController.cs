@@ -18,6 +18,8 @@ internal sealed class SettingsController(AppSettings settings, Action<AppSetting
     public bool UseLeftWin => settings.UseLeftWin;
     public bool UseRightWin => settings.UseRightWin;
     public bool IgnoreInjectedKeys => settings.IgnoreInjectedKeys;
+    public bool KeyboardProfilesEnabled => settings.KeyboardProfilesEnabled;
+    public IReadOnlyList<KeyboardProfile> KeyboardProfiles => settings.KeyboardProfiles;
     public AppTheme Theme => settings.Theme;
     public IReadOnlyList<string> ExcludedApps => settings.ExcludedApps;
 
@@ -36,6 +38,24 @@ internal sealed class SettingsController(AppSettings settings, Action<AppSetting
     public void SetUseRightWin(bool use) => Change(() => settings.UseRightWin = use);
 
     public void SetIgnoreInjectedKeys(bool ignore) => Change(() => settings.IgnoreInjectedKeys = ignore);
+
+    public void SetKeyboardProfilesEnabled(bool enabled) => Change(() => settings.KeyboardProfilesEnabled = enabled);
+
+    public void SaveKeyboardProfile(KeyboardProfile profile) => Change(() =>
+    {
+        int index = FindKeyboardProfile(profile.DeviceId);
+        if (index < 0) settings.KeyboardProfiles.Add(profile);
+        else settings.KeyboardProfiles[index] = profile;
+    });
+
+    public void RemoveKeyboardProfile(string deviceId)
+    {
+        int index = FindKeyboardProfile(deviceId);
+        if (index >= 0) Change(() => settings.KeyboardProfiles.RemoveAt(index));
+    }
+
+    int FindKeyboardProfile(string deviceId) => settings.KeyboardProfiles.FindIndex(profile =>
+        string.Equals(profile.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
 
     public void SetTheme(AppTheme theme) => Change(() => settings.Theme = theme);
 
